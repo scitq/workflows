@@ -1,0 +1,124 @@
+format: 2
+name: metaphlan
+version: 1.0.0
+description: |
+  fastp → bowtie2 host removal → MetaPhlAn4 taxonomic profiling per
+  sample, followed by an inline merge step that aggregates every
+  sample's profile into a single abundance table via
+  `merge_metaphlan_tables.py`. The metaphlan module's companion
+  catalog setup (`metagenomics/metaphlan_catalog`) is auto-injected
+  by `requires:` so the database download happens once per workspace
+  and is shared by every subsequent run.
+
+  Inline merge will be replaced by `metagenomics/metaphlan_compile`
+  if/when that module is bundled with scitq itself.
+
+tag: "{params.bioproject|name}/v{params.metaphlan_version}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  filter:
+    type: string
+    required: false
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where the merged abundance table is published"
+  metaphlan_version:
+    type: enum
+    choices: ["4.0", "4.0-chocophlan2021", "4.1", "4.2"]
+    default: "4.1"
+  metaphlan_index:
+    type: string
+    required: false
+    default: ""
+    help: "Optional pinned ChocoPhlAn index (e.g. mpa_vOct22_CHOCOPhlAnSGB_202212). Empty = whatever metaphlan ships with the chosen version."
+  max_workers:
+    type: integer
+    default: 10
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 16"
+  mem: ">= 32"
+  disk: ">= 100"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  # 1. QC.
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  # 2. Host removal.
+  - import: metagenomics/bowtie2_host_removal@1.0.0
+    inputs: fastp.fastqs
+
+  # 3. MetaPhlAn4 profiling. The companion `metagenomics/metaphlan_catalog`
+  #    is auto-injected by `requires:` and downloads the database once per
+  #    workspace.
+  - import: metagenomics/metaphlan@1.1.0
+    inputs: humanfilter.fastqs
+    vars:
+      METAPHLAN_VERSION: "{params.metaphlan_version}"
+      METAPHLAN_INDEX: "{params.metaphlan_index}"
+
+  # 4. Inline merge. Picks the matching container so the
+  #    `merge_metaphlan_tables.py` shipping with that metaphlan version
+  #    is used. Will become `import: metagenomics/metaphlan_compile`
+  #    once that module is bundled.
+  - name: metaphlan_compile
+    inputs: metaphlan.metaphlan
+    grouped: true
+    publish: "{params.final_output}"
+    container:
+      cond: "{params.metaphlan_version}"
+      "4.0": "gmtscience/metaphlan4:4.0.6.1"
+      "4.0-chocophlan2021": "gmtscience/metaphlan4:4.0.6.1"
+      "4.1": "gmtscience/metaphlan4:4.1"
+      "4.2": "gmtscience/metaphlan:4.2.4"
+    command: |
+      set -euo pipefail
+      cd /input
+      merge_metaphlan_tables.py *profile.txt > /output/merged_abundance_table.tsv
+    outputs:
+      tsv: "merged_abundance_table.tsv"
+    task_spec:
+      cpu: 4
+      mem: 8

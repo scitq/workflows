@@ -1,0 +1,76 @@
+format: 2
+name: fastp_qc
+version: 1.0.0
+description: |
+  fastp per-sample (adapter trim + quality filter) followed by a
+  multiqc fan-in that aggregates every sample's fastp JSON into a
+  single HTML report. The smallest useful "clean my fastqs and tell me
+  how they look" pipeline.
+tag: "{params.bioproject|name}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  filter:
+    type: string
+    required: false
+    help: "Wildcard restricting which sample folders are processed"
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where the multiqc HTML report is published"
+  max_workers:
+    type: integer
+    default: 10
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 16"
+  mem: ">= 32"
+  disk: ">= 100"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  - import: genomics/multiqc@1.0.0
+    inputs: fastp.json
+    grouped: true
+    publish: "{params.final_output}"

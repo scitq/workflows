@@ -1,0 +1,123 @@
+format: 2
+name: simka
+version: 1.0.0
+description: |
+  Reference-free pairwise distance matrices (Bray-Curtis, Jaccard,
+  Hellinger, Chord, Kulczynski, Whittaker, Canberra, Jensen-Shannon, …)
+  between metagenomic samples via simka (Benoit et al., PeerJ Computer
+  Science 2:e94, 2016). Includes the same fastp / bowtie2 host removal
+  / seqtk rarefaction prep as the `preprocess` template, then runs
+  simka as a `grouped: true` fan-in over every sample.
+
+  Requires scitq ≥ 0.7.7: the grouped step consumes the iterator's
+  per-sample fastqs directly via `inputs: seqtk.fastqs`, which relies
+  on the yaml_runner fix shipped in 0.7.7 (older versions need a
+  no-op pass-through step between the iterator and the grouped step).
+
+tag: "{params.bioproject|name}/{params.depth}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  filter:
+    type: string
+    required: false
+    help: "Wildcard restricting which sample folders are processed"
+  depth:
+    type: enum
+    choices: ["2x1M","2x5M","2x10M","2x20M","2x30M","1x1M","1x5M","1x10M","1x20M","1x30M"]
+    default: "2x20M"
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where simka publishes mat_*.csv.gz distance matrices"
+  kmer_size:
+    type: integer
+    default: 31
+  abundance_min:
+    type: integer
+    default: 2
+  max_reads:
+    type: integer
+    default: -1
+    help: "Per-sample read cap for simka (-1 = use all, 0 = auto-estimate, N>0 = cap). Use a depth-matched cap (e.g. the smallest sample's filtered depth) to remove the depth confound that simka has at default abundance_min=2."
+  distances:
+    type: string
+    default: "all"
+    help: "'all' for the full set of abundance + presence/absence matrices, 'default' for BC + Jaccard only"
+  max_workers:
+    type: integer
+    default: 10
+
+vars:
+  SEED: "42"
+  DEPTH: "{params.depth|reads}"
+  PAIRED: "{params.depth|is_paired}"
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 32"
+  mem: ">= 64"
+  disk: ">= 400"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  - import: metagenomics/bowtie2_host_removal@1.0.0
+    inputs: fastp.fastqs
+
+  - import: genomics/seqtk_sample@1.0.0
+    inputs: humanfilter.fastqs
+
+  - import: metagenomics/simka@1.0.0
+    inputs: seqtk.fastqs
+    grouped: true
+    publish: "{params.final_output}"
+    worker_pool:
+      cpu: ">= 16"
+      mem: ">= 60"
+      disk: ">= 200"
+      max_recruited: 1
+    vars:
+      KMER_SIZE: "{params.kmer_size}"
+      ABUNDANCE_MIN: "{params.abundance_min}"
+      MAX_READS: "{params.max_reads}"
+      DISTANCES: "{params.distances}"

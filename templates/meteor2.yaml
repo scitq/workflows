@@ -1,0 +1,102 @@
+format: 2
+name: meteor2
+version: 1.0.0
+description: |
+  fastp → bowtie2 host removal → meteor2 catalog-based species profiling.
+  The meteor2 module pulls its companion setup step (catalog download)
+  automatically via `requires:`, so the template only lists the three
+  logical steps and the catalog hop is transparent.
+
+  No inline compile step yet: each sample produces its own profile under
+  the published meteor2.profile output. A future
+  `metagenomics/meteor2_compile` bundled module would aggregate them
+  into a single abundance table; until it lands, downstream scripts can
+  merge the per-sample outputs as needed.
+tag: "{params.bioproject|name}/{params.meteor2_catalog}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  meteor2_catalog:
+    type: string
+    required: true
+    help: >
+      Name of the meteor2 reference catalog to profile against. Passed to
+      `meteor download` by the auto-injected metagenomics/meteor2_catalog
+      setup step, then read from {RESOURCE_ROOT}/meteor2/<catalog>/ by
+      the compute step. Common values: hs_10_4_gut, hs_10_4_v1.
+  depth:
+    type: enum
+    choices: ["2x1M","2x5M","2x10M","2x20M","2x30M","1x1M","1x5M","1x10M","1x20M","1x30M"]
+    default: "2x20M"
+  filter:
+    type: string
+    required: false
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where per-sample profiles are published"
+  max_workers:
+    type: integer
+    default: 10
+
+vars:
+  SEED: "42"
+  DEPTH: "{params.depth|reads}"
+  TOTAL_DEPTH: "{params.depth|total_reads}"
+  PAIRED: "{params.depth|is_paired}"
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 32"
+  mem: ">= 120"
+  disk: ">= 400"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 2
+opportunistic: true
+
+steps:
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  - import: metagenomics/bowtie2_host_removal@1.0.0
+    inputs: fastp.fastqs
+
+  - import: metagenomics/meteor2@1.0.6
+    inputs: humanfilter.fastqs
+    publish: "{params.final_output}/{SAMPLE}/"

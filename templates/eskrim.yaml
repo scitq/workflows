@@ -1,0 +1,77 @@
+format: 2
+name: eskrim
+version: 1.0.0
+description: |
+  fastp QC → ESKRIM k-mer fingerprinting per sample. ESKRIM produces a
+  compact per-sample summary that's useful as input to downstream
+  compositional analyses; this template iterates a fastq folder and
+  publishes one .eskrim file per sample.
+tag: "{params.bioproject|name}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  filter:
+    type: string
+    required: false
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where per-sample .eskrim files are published"
+  max_workers:
+    type: integer
+    default: 10
+
+vars:
+  SEED: "42"
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 16"
+  mem: ">= 32"
+  disk: ">= 100"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  - import: metagenomics/eskrim@1.0.0
+    inputs: fastp.fastqs
+    publish: "{params.final_output}/{SAMPLE}/"

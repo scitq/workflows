@@ -1,0 +1,79 @@
+format: 2
+name: megahit
+version: 1.0.0
+description: |
+  De-novo metagenomic assembly with MEGAHIT. Iterates over a folder of
+  per-sample paired fastqs (or single-end if your iterator pattern picks
+  those up) and publishes the contigs + megahit log per sample under
+  {output_uri}/{SAMPLE}/.
+tag: "{params.input_uri|name}"
+
+# Layout assumption:
+#   {input_uri}/<sample>/<sample>_1.fastq.gz
+#   {input_uri}/<sample>/<sample>_2.fastq.gz
+# Each sample has its own folder directly under input_uri, with paired
+# fastqs inside. If your upstream project nests deeper (e.g.
+# <sample>/preprocess/<sample>_1.fastq.gz), point input_uri at the
+# parent of those leaf folders so each sample folder is the immediate
+# child.
+
+params:
+  input_uri:
+    type: string
+    required: true
+    help: "Base URI whose direct children are sample folders containing paired fastqs"
+  output_uri:
+    type: string
+    required: true
+    help: "Base URI where assemblies are published (one subfolder per sample)"
+  fastq_ext:
+    type: string
+    default: "fastq.gz"
+    help: "Paired-fastq extension (e.g. fastq.gz, fq.gz). Applied to both the iterator glob and the megahit command."
+  k_list:
+    type: string
+    default: "21,41,61,81"
+    help: "Comma-separated k-mer sizes for megahit --k-list. Tune to read length (e.g. 21,29,39,59,79,99,119,141 for 150 bp)."
+  min_contig_length:
+    type: integer
+    default: 1500
+    help: "Minimum contig length (bp) retained by megahit (--min-contig-len)."
+  location:
+    type: provider_region
+    required: true
+  max_workers:
+    type: integer
+    default: 10
+  filter:
+    type: string
+    required: false
+    help: "Wildcard to restrict which sample folders are processed (e.g. 'SRR*')"
+
+iterate:
+  name: sample
+  source: uri
+  uri: "{params.input_uri}"
+  group_by: folder
+  match: "{params.filter:*}"
+  fastqs: "*[._][12].{params.fastq_ext}"
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 32"
+  mem: ">= 64"
+  disk: ">= 400"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  - import: metagenomics/megahit@1.0.0
+    inputs: sample.fastqs
+    publish: "{params.output_uri}/{SAMPLE}/"
+    vars:
+      FASTQ_EXT: "{params.fastq_ext}"
+      K_LIST: "{params.k_list}"
+      MIN_CONTIG_LEN: "{params.min_contig_length}"

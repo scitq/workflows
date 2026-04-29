@@ -1,0 +1,131 @@
+format: 2
+name: humann
+version: 1.0.0
+description: |
+  fastp → bowtie2 host removal → HUMAnN functional profiling per
+  sample, followed by an inline merge step that joins every sample's
+  gene-family / pathway-abundance / pathway-coverage tables into
+  three workspace-wide tables via `humann_join_tables`.
+
+  HUMAnN runs MetaPhlAn internally for taxonomic pre-screening. Both
+  catalog modules — `metagenomics/humann_catalog` (ChocoPhlAn +
+  UniRef) and `metagenomics/metaphlan_catalog` (MetaPhlAn DB) — are
+  auto-injected by the `requires:` declaration on
+  `metagenomics/humann`, so the multi-tens-of-GB download happens
+  once per workspace and is shared by every subsequent run.
+
+  Inline merge will be replaced by `metagenomics/humann_compile`
+  if/when that module is bundled with scitq itself.
+
+tag: "{params.bioproject|name}/v{params.humann_version}"
+
+params:
+  bioproject:
+    type: string
+    required: true
+    help: BioProject identifier or URI to a folder of fastq sample-folders
+  filter:
+    type: string
+    required: false
+  data_source:
+    type: enum
+    choices: ["uri", "ena", "sra"]
+    default: "uri"
+  location:
+    type: provider_region
+    required: true
+  final_output:
+    type: string
+    required: true
+    help: "URI where the merged HUMAnN tables are published"
+  humann_version:
+    type: string
+    default: "3.9"
+    help: "HUMAnN release. Must match an existing biocontainers/humann tag."
+  uniref_kind:
+    type: enum
+    choices: ["uniref90", "uniref50"]
+    default: "uniref90"
+    help: "UniRef variant. uniref90 is the standard; uniref50 is faster but less granular."
+  metaphlan_version:
+    type: enum
+    choices: ["4.0", "4.0-chocophlan2021", "4.1", "4.2"]
+    default: "4.1"
+    help: "MetaPhlAn major version HUMAnN should pre-screen with. Must match the metaphlan_catalog cache populated for this workspace."
+  max_workers:
+    type: integer
+    default: 10
+
+iterate:
+  name: sample
+  match: "{params.filter:*}"
+  cond: "{params.data_source}"
+  uri:
+    source: uri
+    uri: "{params.bioproject}"
+    group_by: folder
+    fastqs: "*.f*q.gz"
+  ena:
+    source: ena
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+  sra:
+    source: sra
+    identifier: "{params.bioproject}"
+    group_by: sample_accession
+    where:
+      library_strategy: WGS
+
+worker_pool:
+  provider: "{params.location}"
+  cpu: "== 32"
+  mem: ">= 64"
+  disk: ">= 200"
+  max_recruited: "{params.max_workers}"
+  task_batches: 2
+
+workspace: "{params.location}"
+language: bash
+retry: 1
+
+steps:
+  - import: genomics/fastp@1.0.0
+    inputs: sample.fastqs
+
+  - import: metagenomics/bowtie2_host_removal@1.0.0
+    inputs: fastp.fastqs
+
+  - import: metagenomics/humann@1.0.0
+    inputs: humanfilter.fastqs
+    vars:
+      HUMANN_VERSION: "{params.humann_version}"
+      UNIREF_KIND: "{params.uniref_kind}"
+      METAPHLAN_VERSION: "{params.metaphlan_version}"
+
+  # Inline join. Same container as the per-sample step so
+  # humann_join_tables matches the version that produced the per-sample
+  # files. Will become `import: metagenomics/humann_compile` if/when
+  # that module is bundled with scitq itself.
+  - name: humann_compile
+    inputs:
+      - humann.genefamilies
+      - humann.pathabundance
+      - humann.pathcoverage
+    grouped: true
+    publish: "{params.final_output}"
+    container: "quay.io/biocontainers/humann:{params.humann_version}--py312hdfd78af_0"
+    command: |
+      set -euo pipefail
+      cd /input
+      humann_join_tables --input /input --output /output/all_genefamilies.tsv  --file_name genefamilies
+      humann_join_tables --input /input --output /output/all_pathabundance.tsv --file_name pathabundance
+      humann_join_tables --input /input --output /output/all_pathcoverage.tsv  --file_name pathcoverage
+    outputs:
+      genefamilies: "all_genefamilies.tsv"
+      pathabundance: "all_pathabundance.tsv"
+      pathcoverage: "all_pathcoverage.tsv"
+    task_spec:
+      cpu: 4
+      mem: 16
