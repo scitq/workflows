@@ -36,13 +36,14 @@ params:
     help: "URI where the merged abundance table is published"
   metaphlan_version:
     type: enum
-    choices: ["4.0", "4.0-chocophlan2021", "4.1", "4.2"]
+    choices: ["4.0", "4.1", "4.2"]
     default: "4.1"
+    help: "MetaPhlAn major version. The companion catalog auto-selects a sensible ChocoPhlAn index for each version unless metaphlan_index is set."
   metaphlan_index:
-    type: string
-    required: false
+    type: enum
+    choices: ["", "mpa_vJan21_CHOCOPhlAnSGB_202103", "mpa_vOct22_CHOCOPhlAnSGB_202212", "mpa_vOct22_CHOCOPhlAnSGB_202403", "mpa_vJan25_CHOCOPhlAnSGB_202503"]
     default: ""
-    help: "Optional pinned ChocoPhlAn index (e.g. mpa_vOct22_CHOCOPhlAnSGB_202212). Empty = whatever metaphlan ships with the chosen version."
+    help: "Pin a specific ChocoPhlAn catalog index. Leave empty to use the version's default (4.0→vOct22_202212, 4.1→vOct22_202403, 4.2→vJan25_202503)."
   max_workers:
     type: integer
     default: 10
@@ -87,17 +88,20 @@ steps:
     inputs: sample.fastqs
 
   # 2. Host removal.
-  - import: metagenomics/bowtie2_host_removal@1.0.0
+  - import: metagenomics/bowtie2_host_removal@1.2.0
     inputs: fastp.fastqs
 
   # 3. MetaPhlAn4 profiling. The companion `metagenomics/metaphlan_catalog`
   #    is auto-injected by `requires:` and downloads the database once per
   #    workspace.
-  - import: metagenomics/metaphlan@1.1.0
+  - import: metagenomics/metaphlan@1.4.0
     inputs: humanfilter.fastqs
     vars:
       METAPHLAN_VERSION: "{params.metaphlan_version}"
-      METAPHLAN_INDEX: "{params.metaphlan_index}"
+      METAPHLAN_INDEX:
+        cond: "{params.metaphlan_index}"
+        "": ""
+        default: "{params.metaphlan_index}"
 
   # 4. Inline merge. Picks the matching container so the
   #    `merge_metaphlan_tables.py` shipping with that metaphlan version
@@ -110,7 +114,6 @@ steps:
     container:
       cond: "{params.metaphlan_version}"
       "4.0": "gmtscience/metaphlan4:4.0.6.1"
-      "4.0-chocophlan2021": "gmtscience/metaphlan4:4.0.6.1"
       "4.1": "gmtscience/metaphlan4:4.1"
       "4.2": "gmtscience/metaphlan:4.2.4"
     command: |

@@ -49,9 +49,14 @@ params:
     help: "UniRef variant. uniref90 is the standard; uniref50 is faster but less granular."
   metaphlan_version:
     type: enum
-    choices: ["4.0", "4.0-chocophlan2021", "4.1", "4.2"]
+    choices: ["4.0", "4.1", "4.2"]
     default: "4.1"
-    help: "MetaPhlAn major version HUMAnN should pre-screen with. Must match the metaphlan_catalog cache populated for this workspace."
+    help: "MetaPhlAn major version HUMAnN should pre-screen with. The companion metaphlan_catalog auto-selects a sensible ChocoPhlAn index per version unless metaphlan_index is set."
+  metaphlan_index:
+    type: enum
+    choices: ["", "mpa_vJan21_CHOCOPhlAnSGB_202103", "mpa_vOct22_CHOCOPhlAnSGB_202212", "mpa_vOct22_CHOCOPhlAnSGB_202403", "mpa_vJan25_CHOCOPhlAnSGB_202503"]
+    default: ""
+    help: "Pin a specific ChocoPhlAn catalog index. Leave empty to use the version's default (4.0→vOct22_202212, 4.1→vOct22_202403, 4.2→vJan25_202503). Set to mpa_vJan21_CHOCOPhlAnSGB_202103 to use the legacy 4.0 catalog."
   max_workers:
     type: integer
     default: 10
@@ -94,7 +99,7 @@ steps:
   - import: genomics/fastp@1.0.0
     inputs: sample.fastqs
 
-  - import: metagenomics/bowtie2_host_removal@1.0.0
+  - import: metagenomics/bowtie2_host_removal@1.2.0
     inputs: fastp.fastqs
 
   - import: metagenomics/humann@1.0.0
@@ -103,6 +108,14 @@ steps:
       HUMANN_VERSION: "{params.humann_version}"
       UNIREF_KIND: "{params.uniref_kind}"
       METAPHLAN_VERSION: "{params.metaphlan_version}"
+      # Empty METAPHLAN_INDEX falls through to the auto-injected catalog's
+      # version-default (4.0→vOct22_202212, 4.1→vOct22_202403,
+      # 4.2→vJan25_202503). A non-empty pin wins because step vars
+      # override module vars.
+      METAPHLAN_INDEX:
+        cond: "{params.metaphlan_index}"
+        "": ""
+        default: "{params.metaphlan_index}"
 
   # Inline join. Same container as the per-sample step so
   # humann_join_tables matches the version that produced the per-sample

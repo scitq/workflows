@@ -58,6 +58,11 @@ vars:
 iterate:
   name: sample
   match: "{params.filter:*}"
+  # Single-end mode (1x) on paired-end input: keep only R1. The check is
+  # safe — the iterator only trims when the sample is *actually* paired
+  # (URI: classified by filename; ENA/SRA: by library_layout). Single-end
+  # samples pass through unchanged.
+  fastq_pair_filtering: "{PAIRED|not}"
   cond: "{params.data_source}"
   uri:
     source: uri
@@ -94,7 +99,7 @@ steps:
   - import: genomics/fastp@1.0.0
     inputs: sample.fastqs
 
-  - import: metagenomics/bowtie2_host_removal@1.0.0
+  - import: metagenomics/bowtie2_host_removal@1.2.0
     inputs: fastp.fastqs
 
   - import: metagenomics/meteor2@1.0.6
